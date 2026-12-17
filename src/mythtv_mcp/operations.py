@@ -67,7 +67,6 @@ def policy(raw):
             "All Recordings",
             "Current Recordings",
             "Previous Recordings",
-            "New Episodes Only",
         },
         "AutoExtend": {"None", "ESPN", "MLB"},
     }
@@ -265,7 +264,43 @@ class Operations:
             raise BackendError("Invalid programme window")
         return raw
 
-    async def schedule_payload(self, channel_id, start_time):
+    async def schedule_payload(
+        self,
+        channel_id,
+        start_time,
+        *,
+        mode="single",
+        duplicate_method="template",
+        new_episodes_only=None,
+        start_padding=None,
+        end_padding=None,
+    ):
+        if mode not in {"single", "all", "channel", "series", "series_channel"}:
+            raise ValueError("Invalid recording mode")
+        duplicate_methods = {
+            "template": None,
+            "none": "None",
+            "subtitle": "Subtitle",
+            "description": "Description",
+            "subtitle_and_description": "Subtitle and Description",
+            "subtitle_then_description": "Subtitle then Description",
+        }
+        if (
+            type(duplicate_method) is not str
+            or duplicate_method not in duplicate_methods
+        ):
+            raise ValueError("Invalid duplicate method")
+        if new_episodes_only is not None and type(new_episodes_only) is not bool:
+            raise ValueError("new_episodes_only must be boolean or null")
+        for padding in (start_padding, end_padding):
+            if padding is not None and (
+                type(padding) is not int or not 0 <= padding <= 120
+            ):
+                raise ValueError("Padding must be 0..120 minutes or null")
+        if mode == "single" and (
+            new_episodes_only is not None or duplicate_method != "template"
+        ):
+            raise ValueError("Duplicate/new-episode choices require a recurring mode")
         programme = await self.programme(channel_id, start_time)
         start = utc(programme["StartTime"])
         if datetime.fromisoformat(start) <= datetime.now(UTC):
@@ -288,6 +323,25 @@ class Operations:
             ).get("RecRule")
         )
         result = policy(template)
+        if mode != "single" and result["Filter"] & ~63:
+            raise BackendError(
+                "Unsupported recurring template filter; use a template without scope/time/custom filters"
+            )
+        if mode.startswith("series") and not text(programme.get("SeriesId")):
+            raise BackendError("A nonempty EPG series ID is required")
+        if duplicate_method != "template":
+            result["DupMethod"] = duplicate_methods[duplicate_method]
+        if new_episodes_only is not None:
+            if not new_episodes_only and result["Filter"] & 1:
+                raise ValueError(
+                    "Template new-episode filter conflicts with requested repeats"
+                )
+            result["NewEpisOnly"] = new_episodes_only
+        if mode != "single" and result["NewEpisOnly"] and result["DupMethod"] == "None":
+            raise ValueError("New episodes only requires duplicate checking")
+        for key, value in (("StartOffset", start_padding), ("EndOffset", end_padding)):
+            if value is not None:
+                result[key] = value
         for key in PROGRAM_TEXT:
             result["Subtitle" if key == "SubTitle" else key] = text(programme.get(key))
         result.update({k: integer(programme.get(k)) for k in ("Season", "Episode")})
@@ -297,7 +351,7 @@ class Operations:
                 "Station": text(obj(programme.get("Channel")).get("CallSign")),
                 "StartTime": start,
                 "EndTime": utc(programme["EndTime"]),
-                "Type": "Single Record",
+                "Type": "Single Record" if mode == "single" else "Record All",
                 "SearchType": "None",
                 "Inactive": False,
                 "ParentId": 0,
@@ -306,22 +360,54 @@ class Operations:
                 "LastRecorded": "",
             }
         )
+        if "channel" in mode:
+            result["Filter"] |= 1 << 10
+        if mode.startswith("series"):
+            result["Filter"] |= 1 << 7
         if not result["Title"] or not result["Station"]:
             raise BackendError("Unsupported programme identity")
         return result
 
-    async def prepare_recording(self, channel_id, start_time):
+    async def prepare_recording(
+        self,
+        channel_id,
+        start_time,
+        *,
+        mode="single",
+        duplicate_method="template",
+        new_episodes_only=None,
+        start_padding=None,
+        end_padding=None,
+    ):
         self.require_writes()
         positive_id(channel_id)
         start_time = aware_time(start_time)
         await self.supported_writes()
-        payload = await self.schedule_payload(channel_id, start_time)
+        options = {
+            "mode": mode,
+            "duplicate_method": duplicate_method,
+            "new_episodes_only": new_episodes_only,
+            "start_padding": start_padding,
+            "end_padding": end_padding,
+        }
+        payload = await self.schedule_payload(channel_id, start_time, **options)
         return self.remember(
             "recording",
             payload,
-            None,
+            options,
             {
                 "rule": deepcopy(payload),
+                "matching": {
+                    "mode": mode,
+                    "identity": "series ID"
+                    if mode.startswith("series")
+                    else "exact showing"
+                    if mode == "single"
+                    else "title OR nonempty series ID",
+                    "channels": "selected callsign (may include other channel IDs)"
+                    if "channel" in mode or mode == "single"
+                    else "all channels subject to template filters",
+                },
                 "warning": "Creates one recording rule, not a guarantee of recording. Default template policy, padding and jobs apply.",
             },
         )
@@ -343,9 +429,10 @@ class Operations:
         result.update(
             {
                 k: integer(raw.get(k))
-                for k in ("Season", "Episode", "ChanId", "ParentId", "FindDay")
+                for k in ("Season", "Episode", "ChanId", "ParentId")
             }
         )
+        result["FindDay"] = signed(raw.get("FindDay"))
         result.update({k: text(raw.get(k)) for k in ("Type", "SearchType", "FindTime")})
         result.update({k: utc(raw.get(k)) for k in ("StartTime", "EndTime")})
         result.update(
@@ -363,12 +450,139 @@ class Operations:
             **await self.rule_details(record_rule_id),
         }
 
+    async def activation_snapshot(self, record_rule_id):
+        positive_id(record_rule_id)
+        raw = obj(
+            obj(
+                await self.request(
+                    "/Dvr/GetRecordSchedule", {"RecordId": record_rule_id}
+                )
+            ).get("RecRule")
+        )
+        required = set(
+            POLICY_BOOL + POLICY_UINT + POLICY_INT + POLICY_TEXT + PROGRAM_TEXT
+        ) | set(
+            "Id ParentId Inactive Season Episode ChanId CallSign FindDay FindTime Type SearchType StartTime EndTime NextRecording LastRecorded LastDeleted AverageDelay".split()
+        )
+        if not required <= raw.keys() or len(raw) > 128:
+            raise BackendError("Unsupported recording rule schema")
+        for key, value in raw.items():
+            text(key)
+            if value is None and key in {
+                "StartTime",
+                "EndTime",
+                "NextRecording",
+                "LastRecorded",
+                "LastDeleted",
+            }:
+                continue
+            if type(value) not in (str, int, bool) or (
+                type(value) is str and len(value) > 4096
+            ):
+                raise BackendError("Unsupported recording rule schema")
+        if integer(raw["Id"]) != record_rule_id:
+            raise BackendError("Recording rule identity mismatch")
+        policy(raw)
+        for key in PROGRAM_TEXT + ["CallSign", "FindTime"]:
+            text(raw[key])
+        for key in ("ParentId", "Season", "Episode", "ChanId"):
+            integer(raw[key])
+        for key in ("FindDay", "AverageDelay"):
+            signed(raw[key])
+        for key in (
+            "StartTime",
+            "EndTime",
+            "NextRecording",
+            "LastRecorded",
+            "LastDeleted",
+        ):
+            utc(raw[key])
+        if (
+            raw["Type"]
+            not in {
+                "Single Record",
+                "Record All",
+                "Record One",
+                "Record Daily",
+                "Record Weekly",
+            }
+            or raw["SearchType"] != "None"
+        ):
+            raise BackendError("Unsupported recording rule type/search for activation")
+        raw = deepcopy(raw)
+        raw["Inactive"] = boolean(raw["Inactive"])
+        return raw
+
+    async def prepare_recording_rule_activation(self, record_rule_id, active):
+        self.require_writes()
+        positive_id(record_rule_id)
+        if type(active) is not bool:
+            raise ValueError("active must be a boolean")
+        await self.supported_writes()
+        before = await self.activation_snapshot(record_rule_id)
+        if before["Inactive"] == (not active):
+            raise ValueError("No activation change requested")
+        return self.remember(
+            "activation",
+            {"RecordId": record_rule_id, "active": active},
+            before,
+            {
+                "rule": deepcopy(before),
+                "changes": {
+                    "active": {"before": not before["Inactive"], "after": active}
+                },
+                "warning": "Changes rule activation only. Does not delete the rule or files, and does not promise to stop an ongoing recording. Reactivation can schedule future recordings; inspect upcoming/conflicts.",
+            },
+        )
+
+    async def apply_recording_rule_activation(self, confirmation_token):
+        payload, before = self.consume(confirmation_token, "activation")
+        record_rule_id, active = payload["RecordId"], payload["active"]
+        async with self._write_lock:
+            await self.supported_writes()
+            if await self.activation_snapshot(record_rule_id) != before:
+                raise BackendError("Preview is stale; prepare again")
+            endpoint = "EnableRecordSchedule" if active else "DisableRecordSchedule"
+            response = await self.post_once(
+                "/Dvr/" + endpoint, {"RecordId": record_rule_id}
+            )
+            try:
+                accepted = boolean(obj(response).get("bool"))
+            except BackendError:
+                raise BackendError(
+                    "Write outcome unknown; invalid activation response. Inspect the rule; do not retry blindly."
+                ) from None
+            if not accepted:
+                raise BackendError(
+                    "Backend rejected activation change; inspect rule before retrying"
+                )
+            try:
+                actual = await self.activation_snapshot(record_rule_id)
+                expected = {**before, "Inactive": not active}
+                # Scheduler-maintained NextRecording can change after Save/rescheduling.
+                if {k: v for k, v in actual.items() if k != "NextRecording"} != {
+                    k: v for k, v in expected.items() if k != "NextRecording"
+                }:
+                    raise BackendError("Mismatch")
+            except BackendError:
+                raise BackendError(
+                    f"Recording rule {record_rule_id} activation verification failed; change may have occurred. Inspect state; no retry was made."
+                ) from None
+            return {
+                "verified": True,
+                "record_rule_id": record_rule_id,
+                "active": active,
+                "rule": actual,
+            }
+
     async def apply_recording(self, confirmation_token):
-        payload, _ = self.consume(confirmation_token, "recording")
+        payload, options = self.consume(confirmation_token, "recording")
         async with self._write_lock:
             await self.supported_writes()
             if (
-                await self.schedule_payload(payload["ChanId"], payload["StartTime"])
+                await self.schedule_payload(
+                    payload["ChanId"], payload["StartTime"], **options
+                )
                 != payload
             ):
                 raise BackendError("Preview is stale; prepare again")

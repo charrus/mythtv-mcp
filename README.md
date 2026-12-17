@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/github/license/charrus/mythtv-mcp)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-read--only%20default-green)](SKILL.md)
 
-A small Model Context Protocol server for the MythTV backend Services API, **read-only by default**. It exposes recordings, channels, EPG programmes, rules, conflicts, auto-expiration candidates, tuner activity, and WSDL capabilities. Operators can explicitly enable preview-and-confirm single-programme scheduling and channel icon/XMLTV ID edits. It does not connect to MySQL/MariaDB or use MythTV's native protocol.
+A small Model Context Protocol server for the MythTV backend Services API, **read-only by default**. It exposes recordings, channels, EPG programmes, rules, conflicts, auto-expiration candidates, tuner activity, and WSDL capabilities. Operators can explicitly enable preview-and-confirm single/recurring/series scheduling, reversible rule deactivation/reactivation, and channel icon/XMLTV ID edits. It does not connect to MySQL/MariaDB or use MythTV's native protocol.
 
 ## 🤖 What is MCP (Model Context Protocol)?
 
@@ -96,7 +96,7 @@ Adapt this generic stdio configuration to your host, substituting an absolute ch
 uv run --locked mythtv-mcp --transport streamable-http --host 127.0.0.1 --port 8000
 ```
 
-Connect to `http://127.0.0.1:8000/mcp`. Only literal loopback bind addresses are accepted (including `::1`); `0.0.0.0`, `::`, LAN addresses and hostnames are rejected. **This MCP HTTP endpoint has no user authentication.** Local processes can read your metadata **and, when writes are enabled, schedule recordings and change channel metadata**. Confirmation tokens are not client authentication or proof of human consent. The backend API token authenticates the outgoing backend request, not incoming MCP clients. Do not expose this listener through a reverse proxy, container port publishing, tunnel or port forward. Remote serving requires a separately designed, authenticated deployment and is intentionally not supported here. Prefer stdio on shared machines.
+Connect to `http://127.0.0.1:8000/mcp`. Only literal loopback bind addresses are accepted (including `::1`); `0.0.0.0`, `::`, LAN addresses and hostnames are rejected. **This MCP HTTP endpoint has no user authentication.** Local processes can read your metadata **and, when writes are enabled, schedule recordings, deactivate/reactivate rules and change channel metadata**. Confirmation tokens are not client authentication or proof of human consent. The backend API token authenticates the outgoing backend request, not incoming MCP clients. Do not expose this listener through a reverse proxy, container port publishing, tunnel or port forward. Remote serving requires a separately designed, authenticated deployment and is intentionally not supported here. Prefer stdio on shared machines.
 
 ## Tools and method mapping
 
@@ -128,7 +128,7 @@ Program summaries retain title/subtitle, channel identity, scheduled program tim
 - `record_rule_id`: `Recording.RecordId`, identifying its scheduling rule. These are **not interchangeable**.
 - `status`: the backend's original integer/string, without guessing its meaning. Encoder `state` is likewise retained unchanged.
 
-Missing IDs become `0`, missing times/status become `null`, and missing optional text becomes an empty string. Times are normalized to UTC `Z`; older zone-less timestamps are interpreted as UTC according to the Services API contract. `start_time`/`end_time` are program times; `recording_start_time`/`recording_end_time` come from `Recording.StartTs`/`EndTs` and can include padding. Unknown extra backend fields are discarded. Required wrappers, arrays, fields and retained value types are validated; unexpected responses fail closed. Recording/programme summaries exclude file paths, backend hostnames, artwork and descriptions. Channel tools explicitly expose the icon path and XMLTV ID; rule detail/preview tools expose the bounded scheduling description and policy fields. No raw backend payloads are returned.
+Missing IDs become `0`, missing times/status become `null`, and missing optional text becomes an empty string. Times are normalized to UTC `Z`; older zone-less timestamps are interpreted as UTC according to the Services API contract. `start_time`/`end_time` are program times; `recording_start_time`/`recording_end_time` come from `Recording.StartTs`/`EndTs` and can include padding. Unknown extra backend fields are discarded from read summaries. Required wrappers, arrays, fields and retained value types are validated; unexpected responses fail closed. Recording/programme summaries exclude file paths, backend hostnames, artwork and descriptions. Channel tools explicitly expose the icon path and XMLTV ID; rule detail/preview tools expose the bounded scheduling description and policy fields. Activation previews/readback include a bounded, validated rule snapshot (including extra scalar fields) for preservation review; other tools return selected fields rather than raw backend payloads.
 
 Expiring recordings are candidates in backend order, **not promised deletion times**. Upcoming recordings deliberately use `ShowAll=false`; use the conflicts tool for conflicts.
 
@@ -141,28 +141,52 @@ export MYTHTV_ENABLE_WRITES=true
 uv run --locked mythtv-mcp
 ```
 
-Restart the MCP after changing operator configuration. The default discovery surface has 13 read tools; enabling writes adds four tools:
+Restart the MCP after changing operator configuration. The default discovery surface has 13 read tools; enabling writes adds six tools:
 
 | Tool | Arguments | Backend operation |
 | --- | --- | --- |
-| `prepare_recording` | `channel_id`, timezone-aware `start_time` | GET exact programme, existing programme rule, and `Default` template; no POST |
+| `prepare_recording` | `channel_id`, timezone-aware `start_time`; optional `mode`, `duplicate_method`, `new_episodes_only`, `start_padding`, `end_padding` | GET exact programme, existing programme rule, and `Default` template; no POST |
 | `apply_recording` | `confirmation_token` | Recheck preview, POST `/Dvr/AddRecordSchedule`, GET created rule |
 | `prepare_channel_edit` | `channel_id`, optional `icon`, optional `xmltvid` | GET channel snapshot; no POST |
 | `apply_channel_edit` | `confirmation_token` | Recheck snapshot, POST `/Channel/UpdateDBChannel`, GET channel |
+| `prepare_recording_rule_activation` | `record_rule_id`, strict boolean `active` | GET exact rule and preview activation change; no POST |
+| `apply_recording_rule_activation` | `confirmation_token` | Recheck snapshot, POST `/Dvr/EnableRecordSchedule` or `/Dvr/DisableRecordSchedule` with only `RecordId`, GET rule |
 
 Prepare returns a preview and opaque token valid for **five minutes**. Show the preview to the user and obtain confirmation before calling the matching apply tool. Apply accepts only that token, never a replacement payload. Tokens are in-memory, operation/payload-bound, consumed before network I/O and lost on restart; at most 128 pending previews are retained. They do not authenticate the caller or prove a human approved the change. Configure the MCP host's own approval controls as well.
 
-**Scheduling:** select a channel and exact EPG start using the read tools. Only future, single-programme rules are supported. Existing matching rules are refused, not overridden. Programme metadata supplies the identity/window; the `Default` template supplies padding, priority, duplicate/filter settings, profile/groups, expiration and post-processing/user jobs. All these settings appear in the preview and are bound to the token. It does not implement series/manual recording or editing existing rules. A verified rule is not a promise that a recording will run: check upcoming recordings and conflicts.
+**Scheduling:** select an exact channel and future EPG start using read tools. Existing matching rules are refused, never overwritten. Programme metadata supplies identity/window; the `Default` template supplies priority, padding, duplicate/filter policy, groups, expiration and jobs. The preview shows the complete intended rule and matching scope.
+
+| `mode` | Matching (stock MythTV 35/36) |
+| --- | --- |
+| `single` (default) | One showing at the selected UTC time/callsign |
+| `all` | Recurring: matching **title OR nonempty series ID**, across channels |
+| `channel` | Like `all`, restricted to the selected **callsign** |
+| `series` | Recurring: matching nonempty **series ID**, across channels; refuses missing EPG series ID |
+| `series_channel` | Like `series`, restricted to the selected **callsign** |
+
+These are not interchangeable: `all` is not strict series-ID matching. A callsign restriction can include several channel IDs (including SD/HD sharing a callsign), not just the seed channel. Matching also depends on retained template filters and guide metadata. Series IDs describe the guide provider's series, not necessarily one season. No arbitrary SQL, manual search, daily/weekly creation or override scheduling is exposed.
+
+Optional policy choices are deliberately narrow:
+
+- `duplicate_method`: `template` (default), `none`, `subtitle`, `description`, `subtitle_and_description`, or `subtitle_then_description`. These select MythTV's duplicate method; the template's current/previous/all recording-history scope (`DupIn`) is retained. MythTV can also use programme IDs; these choices do not guarantee how incomplete guide data will match.
+- `new_episodes_only`: omitted/null preserves the template; `true` excludes guide-marked repeats via MythTV's new-episode flag, `false` permits repeats subject to duplicate checks and other filters. Requires a recurring mode and duplicate checking (not `none`); false is refused when the template's new-episode filter contradicts it. It means new according to the guide, **not merely unwatched by you**. Duplicate-method overrides also require a recurring mode.
+- `start_padding` / `end_padding`: omitted/null preserves the template; explicit integer **0–120 minutes** overrides that side, with zero meaning no padding. Negative padding is not exposed.
+
+Recurring creation refuses template filter bits outside stock filters 0–5 rather than silently removing episode, series, channel, time or custom restrictions. It then adds the mode's series/channel filter bits. Stock filter definitions are required; customised database filter clauses are not supported or attested by the version check. Review the retained filter bitmask, expiration and user jobs: this MCP never deletes files, but it does not disable MythTV's existing automatic-expiration policy. A verified rule is not a promise that every episode will record: inspect upcoming recordings and conflicts.
+
+**Deactivate/reactivate, never delete:** call `prepare_recording_rule_activation(record_rule_id, active=false)` to disable a rule, or `active=true` to re-enable it. Review the exact rule and before/after state, then confirm and apply the token. The same rule ID, rule settings and recorded files are retained. This does **not** promise to stop an ongoing recording or remove files. Reactivation may schedule future recordings. Supported existing rule types are Single/All/One/Daily/Weekly with `SearchType=None`; templates, overrides and custom/manual search rules are refused. Only activation can be changed on an existing rule; general rule editing is not exposed.
+
+The dedicated activation endpoints load the rule and change only its inactive flag before saving; **`UpdateRecordSchedule` is not safe as a partial update and is not allowlisted**. Readback compares all returned fields except scheduler-maintained `NextRecording`, which may legitimately change after rescheduling. There is still a race with other editors between snapshot, backend load/save and readback.
 
 **Channels:** `icon` and `xmltvid` accept strings up to 1024 characters. Omitted or null means unchanged; `""` explicitly clears. The icon is a **path already usable by the backend**, not an upload, image download or filesystem check. URLs, traversal components and control characters are rejected. XMLTV ID changes may alter future guide matching. On supported versions the channel API loads the existing channel and modifies only supplied fields: this adapter sends just `ChannelID` and the changed fields, never defaults for omitted settings. It compares all returned channel state before apply and verifies preservation afterward, excluding the derived `IconURL`.
 
-Both write families check `/Myth/GetBackendInfo` internally, retaining only the build version; environment/log details are never returned. Writes currently require stock **MythTV 35 or 36** and the expected schemas; older full-replacement channel APIs, unrecognized build strings, newer development versions and missing fields are refused. Do not misrepresent a custom backend's version to bypass this check.
+All write families check `/Myth/GetBackendInfo` internally, retaining only the build version; environment/log details are never returned. Writes currently require stock **MythTV 35 or 36** and the expected schemas; older full-replacement channel APIs, unrecognized build strings, newer development versions and missing fields are refused. Do not misrepresent a custom backend's version to bypass this check.
 
 There are no automatic POST retries or rollbacks. An API failure/timeout may leave an **unknown outcome**; successful POST followed by missing/mismatched readback is a **verification failure**, not success. Inspect actual state (including the returned rule ID when known) before any further write. Single-use tokens prevent replay, not duplicate independently prepared requests or changes by other clients. Preflight checks are not atomic: MythTV has no compare-and-swap API here, so avoid concurrent editors.
 
 ## Safety boundaries
 
-- Explicit GET/POST endpoint allowlists and a client-level write gate. No arbitrary proxy, database access, deletion, existing-rule modification, login/password tools, or `/Myth/GetConnectionInfo` (which can expose database credentials).
+- Explicit GET/POST endpoint allowlists and a client-level write gate. No arbitrary proxy, database access, deletion, general existing-rule editing (only reversible activation), login/password tools, or `/Myth/GetConnectionInfo` (which can expose database credentials).
 - Fixed operator-selected origin; no redirects, automatic retries, environment proxies, `.netrc` authentication or client-supplied destination overrides.
 - Per-request connect timeout 5 seconds, read/write/pool timeout 10 seconds, total deadline 15 seconds. Each WSDL request has its own deadline.
 - Maximum decoded response size 2 MiB per request; retained text fields at most 4096 characters; WSDL output at most 512 operation names per service.

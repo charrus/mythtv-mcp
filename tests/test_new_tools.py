@@ -17,6 +17,8 @@ READS = {
 WRITES = {
     "prepare_recording",
     "apply_recording",
+    "prepare_recording_rule_activation",
+    "apply_recording_rule_activation",
     "prepare_channel_edit",
     "apply_channel_edit",
 }

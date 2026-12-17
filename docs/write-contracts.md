@@ -28,20 +28,58 @@ The adapter therefore:
 
 `UpdateDBChannel` returns `{"bool": true}` (older JSON serializers may use `"true"`). False is rejection; true alone is not success without readback. There is a residual race between read and update, including within MythTV's load/update implementation: there is no compare-and-swap or transaction spanning these API calls.
 
-## One EPG programme → one recording rule
+## Future EPG seed → single or recurring recording rule
 
 1. `Guide/GetProgramDetails(ChanId, StartTime)` returns `Program`. Check **both exact channel ID and exact UTC start** in the response; do not accept a nearby programme or a title-only match. End must follow start; scheduling requires future whole-second, timezone-aware input.
 2. `Dvr/GetRecordSchedule(ChanId, StartTime, MakeOverride=false)` detects a pre-existing rule. A nonzero `RecRule.Id` is refused rather than modified/overridden.
 3. `Dvr/GetRecordSchedule(Template=Default)` provides policy. This implementation intentionally selects the explicit Default template, not title/category-specific templates or a configurable template name.
-4. `Dvr/AddRecordSchedule` is **not** a minimal channel/start scheduling API. Despite loading Default internally, it assigns its parameters afterward; omitted booleans/numbers can erase template settings. The adapter constructs every argument explicitly from validated programme/template data plus deliberate single-rule constants.
+4. `Dvr/AddRecordSchedule` is **not** a minimal channel/start scheduling API. Despite loading Default internally, it assigns its parameters afterward; omitted booleans/numbers can erase template settings. The adapter constructs every argument explicitly from validated programme/template data plus deliberate mode-specific constants.
 
 Programme data: `Title`, `SubTitle` → **`Subtitle`**, `Description`, `Category`, `SeriesId`, `ProgramId`, `Inetref`, `Season`, `Episode`, `StartTime`, `EndTime`, channel ID and channel callsign → **`Station`**.
 
 Template policy: `RecPriority`, `PreferredInput`, `StartOffset`, `EndOffset`, `DupMethod`, `DupIn`, `NewEpisOnly`, `Filter`, `RecProfile`, `RecGroup`, `StorageGroup`, `PlayGroup`, `AutoExpire`, `MaxEpisodes`, `MaxNewest`, `AutoCommflag`, `AutoTranscode`, `AutoMetaLookup`, `AutoUserJob1`–`AutoUserJob4`, `Transcoder`, `AutoExtend`.
 
-Deliberate constants: `Type=Single Record`, `SearchType=None`, `Inactive=false`, `ParentId=0`, `FindDay=0`, `FindTime=00:00:00`, `LastRecorded=""` (no previous recording timestamp). No caller-supplied SQL/search expression is accepted. The full bounded payload is shown in the preview, including template jobs and expiration policy.
+Deliberate constants: `Type=Single Record` for `single`, otherwise `Type=Record All`, `SearchType=None`, `Inactive=false`, `ParentId=0`, `FindDay=0`, `FindTime=00:00:00`, `LastRecorded=""` (no previous recording timestamp). No caller-supplied SQL/search expression is accepted. The full bounded payload is shown in the preview, including template jobs and expiration policy. `mode` and policy choices are bound to the token and used when rebuilding the payload.
 
 The apply step rebuilds and compares the bound payload before POST, then uses the returned positive **rule ID** from `{"int": 77}` to read `Dvr/GetRecordSchedule(RecordId=77)`. It normalizes types and verifies all submitted rule fields, accounting for `SubTitle`/`Subtitle`, `CallSign`/`Station` and empty last-recorded timestamps. A rule ID is not a recorded-file ID. `Single Record` is the raw enum accepted by `recTypeFromString`; raw duplicate-policy strings are validated rather than silently falling back to backend enum defaults.
+
+## Recurring matching: source-verified, not a title/series equivalence
+
+The following files were reviewed at **both** pinned release revisions (not live devices):
+
+| Contract | MythTV 35 | MythTV 36 |
+| --- | --- | --- |
+| API implementation: Add/Enable/Disable/UpdateRecordSchedule | [v2dvr.cpp](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/programs/mythbackend/servicesv2/v2dvr.cpp) | [v2dvr.cpp](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/programs/mythbackend/servicesv2/v2dvr.cpp) |
+| POST declarations, RecordId and bool return | [v2dvr.h](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/programs/mythbackend/servicesv2/v2dvr.h) | [v2dvr.h](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/programs/mythbackend/servicesv2/v2dvr.h) |
+| Raw type/duplicate enum conversion | [libmythbase/recordingtypes.cpp](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/libs/libmythbase/recordingtypes.cpp) | [libmythtv/recordingtypes.cpp](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/libs/libmythtv/recordingtypes.cpp) |
+| Match clauses, filter masks and repeat/duplicate decisions | [scheduler.cpp](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/programs/mythbackend/scheduler.cpp) | [scheduler.cpp](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/programs/mythbackend/scheduler.cpp) |
+| Stock recordfilter definitions | [dbcheck.cpp](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/libs/libmythtv/dbcheck.cpp) | [dbcheck.cpp](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/libs/libmythtv/dbcheck.cpp) |
+| LoadTemplate and Save preservation/insert behavior | [recordingrule.cpp](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/libs/libmythtv/recordingrule.cpp) | [recordingrule.cpp](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/libs/libmythtv/recordingrule.cpp) |
+| Complete rule response schema | [v2recRule.h](https://github.com/MythTV/mythtv/blob/cf1312c0fdd1a3527d40d2d55194ba69c41c2c95/mythtv/programs/mythbackend/servicesv2/v2recRule.h) | [v2recRule.h](https://github.com/MythTV/mythtv/blob/c41447abdcc1624c726b230a0350255fbdb2e0b7/mythtv/programs/mythbackend/servicesv2/v2recRule.h) |
+
+`recTypeFromString` accepts `Single Record` and `Record All`. Unknown strings can fall back to **Don't Record**, so the tool accepts typed modes, never arbitrary enum strings. Daily/weekly creation is deliberately omitted: those types are find-one-per-period behavior, not a general weekly-time promise.
+
+For `SearchType=None`, the scheduler builds **two** candidate clauses: `program.title = RECTABLE.title`, and a nonempty `program.seriesid = RECTABLE.seriesid`. This means `all` is title **OR** series-ID matching, not title-only and not strict series-ID matching. The seed's series ID is retained. `series` adds stock filter **7** (`1 << 7`, 128), requiring nonempty equal series IDs; it refuses a seed with no series ID. This can cover more than one season according to guide-provider metadata.
+
+`channel` and `series_channel` add stock filter **10** (`1 << 10`, 1024): `channel.callsign = RECTABLE.station`. This is **callsign**, not unique `ChanId`; two channel IDs/SD-HD variants sharing a callsign can match. `series_channel` combines both filters (1152). `all`/`series` are across channels subject to other filters. Even single rules use the selected time/callsign in scheduler matching; exact EPG lookup still binds the selected channel ID/time during preparation.
+
+The scheduler applies filter IDs as bits (`1 << filterid`), not as enum ordinals. Stock filter 0 is `program.previouslyshown = 0`. Template filters 0–5 (new episode, identifiable, first showing, prime time, commercial-free, HD) are retained; recurring creation refuses any other template bit instead of removing or misrepresenting restrictions. The mode then adds its verified bits. These are stock database definitions: a customized `recordfilter` table is **unsupported**, and version checks cannot attest that its SQL clauses are unchanged. No tool accepts filter SQL or arbitrary masks.
+
+`duplicate_method` is a closed mapping to the five verified raw duplicate strings plus `template` to preserve the template. `DupIn` (current/previous/all history) is preserved. `NewEpisOnly` is a flag combined by `dupInFromStringAndBool`, and serialized separately by `toRawString(RecordingDupInType)` / `newEpifromDupIn`. In the scheduler, repeat suppression under this flag runs only for eligible recurring rules with duplicate checking enabled; single/override rules and `DupMethod=None` bypass it. Accordingly explicit duplicate/new-episode overrides require recurring mode, and effective new-only plus `None` is rejected. False is refused if template filter 0 still requires new episodes. Guide repeat flags and programme IDs may be incomplete; new does not mean personally unwatched. Duplicate matching also uses programme IDs where available.
+
+Padding overrides are bounded, strict integer minutes (0–120), null/omitted preserving the template. Priority, groups, auto-expiry, jobs and history scope are not arbitrarily editable. This MCP never deletes files, but preserving backend auto-expiration policy is not a promise that MythTV will retain every file indefinitely.
+
+Creation always uses `AddRecordSchedule`, never `UpdateRecordSchedule`. The reviewed implementation creates a new `RecordingRule`, loads template policy and saves an insert; it does not load an existing programme rule for replacement. The adapter separately rejects a nonzero existing programme rule before preparation and again immediately before POST. This is not transactional deduplication of all overlapping rules.
+
+## Reversible activation: never delete a rule or recording
+
+`EnableRecordSchedule(RecordId)` and `DisableRecordSchedule(RecordId)` are declared **POST**, returning `bool`, in both release headers. Implementations load the existing rule by ID, reject/unaccept an absent rule, change only `m_isInactive` to false/true, and call `Save()`. No delete/remove/stop endpoint is called. Save updates the loaded rule's fields and requests rescheduling. It does not guarantee a current recording stops and does not delete files or the rule record.
+
+**Do not substitute `UpdateRecordSchedule(RecordId, Inactive)`**: its implementation is not a safe partial update. It unconditionally assigns many omitted defaults, including type, times, priorities, padding and jobs. That endpoint remains outside the allowlist. Dedicated activation endpoints preserve other loaded fields, including fields the API does not return, subject to the normal load/save race.
+
+The prepare tool takes a strict positive `record_rule_id` and strict boolean `active`. It checks the stock version, requires the complete known bounded `V2RecRule` field set, validates types/enums, retains any extra scalar fields, refuses no-ops and unsupported schemas, and returns the exact rule plus before/after active state. Activation is deliberately limited to Single/All/One/Daily/Weekly rules with `SearchType=None`; templates, overrides and custom/manual searches are refused.
+
+Apply consumes the operation-bound five-minute token before I/O, rechecks version and the full snapshot, POSTs **only `RecordId`** to the dedicated endpoint, validates the bool response and reads back the same rule ID. Every returned field is compared against the expected snapshot with only `Inactive` changed, excluding scheduler-maintained **`NextRecording`** on post-write comparison (not preflight). Unknown scalar fields remain included in comparisons. A concurrent change, malformed response or missing rule is not reported as verified success. No retry or rollback occurs. There is no compare-and-swap across reads, POST or the backend's internal load/save.
 
 ## Outcome and protocol limitations
 

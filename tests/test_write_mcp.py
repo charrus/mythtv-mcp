@@ -10,13 +10,14 @@ import httpx
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from test_activation import ActivationSynthetic
 from test_new_tools import WRITES
-from test_writes import PROGRAMME, Synthetic
+from test_writes import PROGRAMME
 
 
 @pytest.fixture
 def write_backend():
-    fixture = Synthetic()
+    fixture = ActivationSynthetic()
 
     class Handler(BaseHTTPRequestHandler):
         def dispatch(self):
@@ -53,12 +54,17 @@ async def roundtrip(session):
     await session.initialize()
     tools = {t.name: t for t in (await session.list_tools()).tools}
     assert WRITES <= tools.keys()
-    assert len(tools) == 17
+    assert len(tools) == 19
     for name, args in [
         ("prepare_channel_edit", {"channel_id": 1001, "xmltvid": "new.example"}),
         (
             "prepare_recording",
-            {"channel_id": 1001, "start_time": PROGRAMME["StartTime"]},
+            {
+                "channel_id": 1001,
+                "start_time": PROGRAMME["StartTime"],
+                "mode": "series_channel",
+                "new_episodes_only": True,
+            },
         ),
     ]:
         preview = await session.call_tool(name, args)
@@ -78,6 +84,18 @@ async def roundtrip(session):
             name.replace("prepare", "apply"), {"confirmation_token": token}
         )
         assert duplicate.isError
+    for active in (False, True):
+        preview = await session.call_tool(
+            "prepare_recording_rule_activation",
+            {"record_rule_id": 77, "active": active},
+        )
+        assert not preview.isError, preview
+        applied = await session.call_tool(
+            "apply_recording_rule_activation",
+            {"confirmation_token": preview.structuredContent["confirmation_token"]},
+        )
+        assert not applied.isError, applied
+        assert applied.structuredContent["active"] is active
     for name, args in [
         ("get_channel", {"channel_id": 1001}),
         (
@@ -109,7 +127,7 @@ async def test_stdio_write_roundtrip(write_backend):
         ClientSession(read, write) as session,
     ):
         await roundtrip(session)
-    assert len(fixture.posts) == 2
+    assert len(fixture.posts) == 4
     assert fixture.channel["XMLTVID"] == "new.example"
     assert fixture.created["Id"] == "77"
 
@@ -151,4 +169,4 @@ async def test_http_write_roundtrip(write_backend):
         runner.should_exit = True
         await asyncio.wait_for(task, 5)
         sock.close()
-    assert len(fixture.posts) == 2
+    assert len(fixture.posts) == 4

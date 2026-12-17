@@ -103,7 +103,12 @@ class Backend(Operations):
                 "/Myth/wsdl",
             }
             if method == "GET"
-            else {"/Channel/UpdateDBChannel", "/Dvr/AddRecordSchedule"}
+            else {
+                "/Channel/UpdateDBChannel",
+                "/Dvr/AddRecordSchedule",
+                "/Dvr/EnableRecordSchedule",
+                "/Dvr/DisableRecordSchedule",
+            }
         )
         if method not in {"GET", "POST"} or path not in allowed:
             raise ValueError("Endpoint not allowed")

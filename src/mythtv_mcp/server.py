@@ -4,11 +4,11 @@ import argparse
 import ipaddress
 import logging
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from .client import Backend
 
@@ -17,6 +17,16 @@ Count = Annotated[int, Field(strict=True, ge=1, le=100)]
 RecordedId = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 Timestamp = Annotated[str, Field(strict=True, min_length=20, max_length=40)]
 EditText = Annotated[str, Field(strict=True, max_length=1024)]
+Padding = Annotated[int, Field(strict=True, ge=0, le=120)]
+RecordingMode = Literal["single", "all", "channel", "series", "series_channel"]
+DuplicateMethod = Literal[
+    "template",
+    "none",
+    "subtitle",
+    "description",
+    "subtitle_and_description",
+    "subtitle_then_description",
+]
 Confirmation = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{43}$")]
 PREPARE = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=False, openWorldHint=True
@@ -178,17 +188,47 @@ def create_server(backend: Backend, host: str = "127.0.0.1", port: int = 8000):
 
         @server.tool(annotations=PREPARE)
         async def prepare_recording(
-            channel_id: RecordedId, start_time: Timestamp
+            channel_id: RecordedId,
+            start_time: Timestamp,
+            mode: RecordingMode = "single",
+            duplicate_method: DuplicateMethod = "template",
+            new_episodes_only: StrictBool | None = None,
+            start_padding: Padding | None = None,
+            end_padding: Padding | None = None,
         ) -> dict[str, object]:
-            """Preview one future EPG recording with Default-template policy. Not series/manual/override scheduling. Show identity, UTC window, padding, expiry and jobs before user confirmation."""
-            return await backend.prepare_recording(channel_id, start_time)
+            """Preview a future EPG-based rule. single: exact showing; all/channel: title OR nonempty series ID; series/series_channel: requires matching series ID. channel modes restrict callsign, not unique channel ID. Template filters/policy still apply. Null policy/padding retains defaults; padding is minutes. Review matching, repeats, jobs and expiry before confirmation. No manual/SQL/override rules."""
+            return await backend.prepare_recording(
+                channel_id,
+                start_time,
+                mode=mode,
+                duplicate_method=duplicate_method,
+                new_episodes_only=new_episodes_only,
+                start_padding=start_padding,
+                end_padding=end_padding,
+            )
 
         @server.tool(annotations=SCHEDULE)
         async def apply_recording(
             confirmation_token: Confirmation,
         ) -> dict[str, object]:
-            """Create exactly the reviewed single-record rule once; requires user confirmation. Verify returned rule, then inspect upcoming/conflicts. Never retry unknown outcomes blindly."""
+            """Create exactly the reviewed recording rule once; requires user confirmation. Verify returned rule, then inspect upcoming/conflicts. Never retry unknown outcomes blindly."""
             return await backend.apply_recording(confirmation_token)
+
+        @server.tool(annotations=PREPARE)
+        async def prepare_recording_rule_activation(
+            record_rule_id: RecordedId, active: StrictBool
+        ) -> dict[str, object]:
+            """Preview reversible activation by rule ID, never RecordedId. false deactivates, true reactivates. Preserve rule and files; does not promise to stop an ongoing recording. Review exact rule and change before applying."""
+            return await backend.prepare_recording_rule_activation(
+                record_rule_id, active
+            )
+
+        @server.tool(annotations=SCHEDULE)
+        async def apply_recording_rule_activation(
+            confirmation_token: Confirmation,
+        ) -> dict[str, object]:
+            """Apply reviewed activation preview once within five minutes, then verify preservation. Requires user confirmation. Never deletes; do not retry unknown outcomes blindly."""
+            return await backend.apply_recording_rule_activation(confirmation_token)
 
     return server
 
