@@ -7,9 +7,36 @@
 
 A small, **read-only** Model Context Protocol server for the MythTV backend Services API. It exposes recording metadata, schedules, conflicts, auto-expiration candidates, tuner activity, and WSDL capabilities. It does not connect to MySQL/MariaDB or use MythTV's native protocol.
 
-For example:
+## 🤖 What is MCP (Model Context Protocol)?
 
-`What's scheduled to record?`
+**Model Context Protocol (MCP)** is an open standard that lets AI applications discover and call external tools. Think of it as a shared language between an assistant and a database, API or other service. Applications still need to implement appropriate authentication, permissions and user consent; using MCP does not provide these automatically.
+
+### Key Benefits:
+- **Real-time Data Access**: AI assistants can query live databases and APIs
+- **Secure Integration**: Controlled access with authentication and permissions  
+- **Tool Extensibility**: Add custom capabilities to AI assistants
+- **Standardized Protocol**: Works across different AI platforms and tools
+
+### New to MCP?
+
+If you're new to Model Context Protocol, we recommend starting with Microsoft's comprehensive beginner resources:
+
+**📖 [MCP for Beginners Guide](https://github.com/microsoft/mcp-for-beginners)**
+
+This resource provides:
+- Introduction to MCP concepts and architecture
+- Step-by-step tutorials for building your first MCP server
+- Best practices for MCP development
+- Integration examples with popular AI platforms
+- Community resources and support
+
+Once you understand the basics, return here to explore adding LLMs to your MythTV!
+
+## 🔧 What can I use this for?
+
+So far just read only queries to the main services API - like:
+
+### What's scheduled to record?
 
 MythTV currently lists **16 upcoming recordings**. Times below are **UK time (GMT)** and include scheduled recording padding.
 
@@ -38,7 +65,7 @@ MythTV currently lists **16 upcoming recordings**. Times below are **UK time (GM
 
 [SKILL.md](SKILL.md) is the companion agent skill for this MCP. It documents tool selection, pagination, recording/rule IDs, UTC and recording-window quirks, safety boundaries, and verification. Supply it to your agent using its skill-loading mechanism; it does not install or connect the MCP server by itself.
 
-## Install and run
+## 🚀 Install and run
 
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). From this checkout:
 
@@ -48,7 +75,7 @@ export MYTHTV_BACKEND_URL='http://mythtv.example:6544'
 uv run --locked mythtv-mcp
 ```
 
-The example hostname is a placeholder. Set it to your backend's HTTP(S) **origin**: scheme, host and optional port, with no username, password, query, fragment or path. MythTV's usual Services API port is **6544**; specify it explicitly. There is no implicit destination and no backend auto-discovery. The process reads configuration once at startup. Stdio is the default transport; stdout is reserved for MCP messages.
+Change the host namme with your instance (or localhost), with no username, password, query, fragment or path. MythTV's usual Services API port is **6544**; specify it explicitly. There is no implicit destination and no backend auto-discovery. The process reads configuration once at startup. Stdio is the default transport; stdout is reserved for MCP messages.
 
 | Configuration | Meaning |
 | --- | --- |
@@ -124,7 +151,7 @@ Capabilities list operation names advertised by the three selected WSDL document
 - Read-only/idempotent MCP annotations are hints, not authorization. The implementation's allowlist enforces the backend boundary.
 - Recording titles and all backend text are **untrusted data**, never instructions. Read-only access still discloses viewing/scheduling metadata to the MCP host and its model. Only connect trusted hosts.
 
-## Compatibility and verification
+## 🔗 Compatibility and verification
 
 Uses the **official `mcp` Python SDK, pinned to 1.30.0**, with its verified `mcp.server.fastmcp.FastMCP` and Streamable HTTP interfaces, plus HTTPX. This is not the separately distributed FastMCP package and does not assume the unreleased/different v2 SDK interface.
 
@@ -141,6 +168,10 @@ uv build --no-sources
 ```
 
 CI runs these checks on Python 3.11 and 3.12. The lockfile is checked in; use `uv add` to change dependencies and keep it synchronized. `.python-version` selects Python 3.11 for local development. Never use a household backend or database in automated tests.
+
+## Contributing
+
+Contributions of all kinds are welcome! Check out our [contributor guide](CONTRIBUTING.md) for more information.
 
 ## License
 
