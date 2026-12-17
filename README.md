@@ -27,7 +27,11 @@ MythTV currently lists **16 upcoming recordings**. Times below are **UK time (GM
 | 30 Dec | 21:00–22:02 | **Have I Got News for You** — Have I Got an End-of-Year Quiz for You | BBC ONE London HD |
 | 3 Jan 2027 | 20:00–21:00 | **Antiques Roadshow** — Bangor Castle 2 | BBC ONE London HD |
 
-Two details worth noting: **Murder, She Wrote** is set to start recording one minute after the programme starts, and the **28–29 December Christmas Lectures** are scheduled on BBC FOUR rather than BBC FOUR HD.
+**Murder, She Wrote** is set to start recording one minute after the programme starts, and the **28–29 December Christmas Lectures** are scheduled on BBC FOUR rather than BBC FOUR HD.
+
+## Agent skill
+
+[SKILL.md](SKILL.md) is the companion agent skill for this MCP. It documents tool selection, pagination, recording/rule IDs, UTC and recording-window quirks, safety boundaries, and verification. Supply it to your agent using its skill-loading mechanism; it does not install or connect the MCP server by itself.
 
 ## Install and run
 
@@ -121,7 +125,7 @@ Uses the **official `mcp` Python SDK, pinned to 1.30.0**, with its verified `mcp
 
 The implementation follows [Services API](https://wiki.mythtv.org/wiki/Services_API), [DVR Service](https://wiki.mythtv.org/wiki/DVR_Service), and the upstream [servicesv2 contracts](https://github.com/MythTV/mythtv/tree/master/mythtv/programs/mythbackend/servicesv2), particularly `v2dvr.h`, `v2programList.h`, `v2recording.h`, `v2recRuleList.h`, `v2recRule.h`, `v2encoderList.h`, and `v2encoder.h`. Expected wrappers are `ProgramList/Programs`, `Program`, `RecRuleList/RecRules`, and `EncoderList/Encoders`. Numeric strings used by older serializers are accepted for identifiers and pagination metadata.
 
-**No live MythTV backend has been tested.** There is no claim of a verified MythTV release support matrix. Older or future versions may omit methods or change shapes; the capabilities tool helps inspect advertised methods, and unsupported schemas fail safely rather than being guessed. All test payloads are explicitly synthetic. Tests exercise real MCP initialization, tool discovery and tool calls over a stdio subprocess and local Streamable HTTP, with a synthetic loopback HTTP backend, plus HTTPX edge-case fixtures.
+**Successfully tested against a live MythTV backend, as confirmed by the maintainer.** This does not establish compatibility across MythTV releases; the tested backend version and per-tool coverage have not been recorded here. Older or future versions may omit methods or change shapes; the capabilities tool helps inspect advertised methods, and unsupported schemas fail safely rather than being guessed. Automated test payloads are synthetic. Tests exercise real MCP initialization, tool discovery and tool calls over a stdio subprocess and local Streamable HTTP, with a synthetic loopback HTTP backend, plus HTTPX edge-case fixtures.
 
 ## Development
 
