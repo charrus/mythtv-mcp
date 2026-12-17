@@ -1,5 +1,10 @@
 # mythtv-mcp
 
+[![CI](https://github.com/charrus/mythtv-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/charrus/mythtv-mcp/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/charrus/mythtv-mcp/blob/main/pyproject.toml)
+[![License](https://img.shields.io/github/license/charrus/mythtv-mcp)](LICENSE)
+[![MCP](https://img.shields.io/badge/MCP-read--only-green)](SKILL.md)
+
 A small, **read-only** Model Context Protocol server for the MythTV backend Services API. It exposes recording metadata, schedules, conflicts, auto-expiration candidates, tuner activity, and WSDL capabilities. It does not connect to MySQL/MariaDB or use MythTV's native protocol.
 
 For example:
