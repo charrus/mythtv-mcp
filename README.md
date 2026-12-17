@@ -2,6 +2,33 @@
 
 A small, **read-only** Model Context Protocol server for the MythTV backend Services API. It exposes recording metadata, schedules, conflicts, auto-expiration candidates, tuner activity, and WSDL capabilities. It does not connect to MySQL/MariaDB or use MythTV's native protocol.
 
+For example:
+
+`What's scheduled to record?`
+
+MythTV currently lists **16 upcoming recordings**. Times below are **UK time (GMT)** and include scheduled recording padding.
+
+| Date | Recording time | Programme / episode | Channel |
+|---|---|---|---|
+| 18 Dec | 16:30–17:15 | **Antiques Roadshow** — Compilation | BBC TWO HD |
+| 18 Dec | 21:00–21:32 | **Have I Got News for You** — Have I Got 2026 for You | BBC ONE London HD |
+| 18 Dec | 21:00–22:00 | **Celebrity Gogglebox** | Channel 4 HD |
+| 20 Dec | 15:01–16:01 | **Murder, She Wrote** — Good-bye Charlie | Great! Mystery |
+| 20 Dec | 19:00–20:00 | **Antiques Roadshow** — Unseen Treasures | BBC ONE London HD |
+| 20 Dec | 21:30–22:00 | **QI** — Xs and Exes | BBC TWO HD |
+| 22 Dec | 21:00–22:00 | **The Cleaner** — Death in the Dolomites | BBC ONE London HD |
+| 25 Dec | 20:10–21:10 | **Parkinson** — Parkinson Takes a Christmas Look at Morecambe and Wise 1974 | BBC TWO HD |
+| 27 Dec | 19:00–20:00 | **Royal Institution Christmas Lectures** — What Is Time? | BBC FOUR HD |
+| 27 Dec | 19:00–20:00 | **Antiques Roadshow** — Unseen Treasures 2 | BBC ONE London HD |
+| 27 Dec | 23:00–23:30 | **QI** — Xmas | BBC TWO HD |
+| 28 Dec | 19:00–20:00 | **Royal Institution Christmas Lectures** — When Is Now? | BBC FOUR |
+| 28 Dec | 22:05–23:10 | **Parkinson** | ITV1 HD |
+| 29 Dec | 19:00–20:00 | **Royal Institution Christmas Lectures** — Is Time Travel Possible? | BBC FOUR |
+| 30 Dec | 21:00–22:02 | **Have I Got News for You** — Have I Got an End-of-Year Quiz for You | BBC ONE London HD |
+| 3 Jan 2027 | 20:00–21:00 | **Antiques Roadshow** — Bangor Castle 2 | BBC ONE London HD |
+
+Two details worth noting: **Murder, She Wrote** is set to start recording one minute after the programme starts, and the **28–29 December Christmas Lectures** are scheduled on BBC FOUR rather than BBC FOUR HD.
+
 ## Install and run
 
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). From this checkout:
