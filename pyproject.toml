@@ -1,0 +1,36 @@
+[project]
+name = "mythtv-mcp"
+version = "0.1.0"
+description = "Read-only Model Context Protocol server for MythTV Services API"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp==1.30.0",
+    "httpx>=0.28,<0.29",
+    "defusedxml>=0.7.1,<0.8",
+    "pydantic>=2.11,<3",
+]
+
+[project.scripts]
+mythtv-mcp = "mythtv_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.11",
+    "uvicorn>=0.31",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers --strict-config"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "C4", "UP"]
+ignore = ["E501"]

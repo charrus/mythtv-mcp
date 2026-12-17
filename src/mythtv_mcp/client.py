@@ -1,0 +1,187 @@
+"""Fixed-destination read-only Services API client."""
+
+import asyncio
+import json
+import re
+from urllib.parse import urlsplit
+from xml.etree.ElementTree import ParseError
+
+import httpx
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import fromstring
+
+from .validation import (
+    BackendError,
+    array,
+    boolean,
+    integer,
+    obj,
+    page,
+    program,
+    raw_status,
+    rule,
+)
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+ALLOWED_PATHS = frozenset(
+    "/Dvr/" + name
+    for name in (
+        "GetRecordedList",
+        "GetRecorded",
+        "GetUpcomingList",
+        "GetConflictList",
+        "GetExpiringList",
+        "GetRecordScheduleList",
+        "GetEncoderList",
+    )
+)
+
+
+def pagination(start, count):
+    if (
+        type(start) is not int
+        or type(count) is not int
+        or not 0 <= start <= 1_000_000
+        or not 1 <= count <= 100
+    ):
+        raise ValueError("Invalid pagination: start_index 0..1000000, count 1..100")
+
+
+class Backend:
+    def __init__(self, url: str, token: str | None = None, *, transport=None):
+        try:
+            parts = urlsplit(url)
+            if (
+                parts.scheme not in ("http", "https")
+                or not parts.hostname
+                or parts.username is not None
+                or parts.password is not None
+                or parts.path not in ("", "/")
+                or parts.query
+                or parts.fragment
+                or any(ord(c) < 33 for c in url)
+            ):
+                raise ValueError
+            _ = parts.port
+            if token is not None and (
+                not token or any(ord(c) < 33 or ord(c) > 126 for c in token)
+            ):
+                raise ValueError
+        except (ValueError, TypeError):
+            raise ValueError("Invalid backend configuration") from None
+        self.url = url.rstrip("/")
+        self.transport = transport
+        self.headers = {"Accept": "application/json"}
+        if token:
+            self.headers["Authorization"] = token
+
+    async def request(self, path: str, params: dict):
+        if path not in ALLOWED_PATHS and path not in {
+            "/Dvr/wsdl",
+            "/Guide/wsdl",
+            "/Myth/wsdl",
+        }:
+            raise ValueError("Endpoint not allowed")
+        try:
+            async with (
+                asyncio.timeout(15),
+                httpx.AsyncClient(
+                    transport=self.transport,
+                    timeout=httpx.Timeout(10, connect=5),
+                    follow_redirects=False,
+                    trust_env=False,
+                ) as session,
+            ):
+                async with session.stream(
+                    "GET", self.url + path, params=params, headers=self.headers
+                ) as response:
+                    if response.status_code != 200:
+                        raise BackendError(
+                            f"Backend returned HTTP {response.status_code}"
+                        )
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                            raise BackendError("Backend response too large")
+                        body.extend(chunk)
+                    return bytes(body) if path.endswith("/wsdl") else json.loads(body)
+        except (httpx.HTTPError, TimeoutError):
+            raise BackendError("Backend request failed") from None
+        except (ValueError, RecursionError):
+            raise BackendError("Invalid backend response") from None
+
+    async def capabilities(self):
+        services = {}
+        ns = "{http://schemas.xmlsoap.org/wsdl/}"
+        for service in ("Dvr", "Guide", "Myth"):
+            body = await self.request(f"/{service}/wsdl", {})
+            try:
+                root = fromstring(
+                    body, forbid_dtd=True, forbid_entities=True, forbid_external=True
+                )
+                if root.tag != ns + "definitions":
+                    raise ValueError
+                names = {
+                    node.get("name", "")
+                    for node in root.findall(f"{ns}portType/{ns}operation")
+                }
+                if len(names) > 512 or any(
+                    not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,127}", name)
+                    for name in names
+                ):
+                    raise ValueError
+            except (ParseError, DefusedXmlException, ValueError):
+                raise BackendError("Invalid backend response") from None
+            services[service] = {
+                "operations": sorted(names),
+                "enabled_read_methods": sorted(
+                    name for name in names if f"/{service}/{name}" in ALLOWED_PATHS
+                ),
+            }
+        return {"services": services}
+
+    async def list_rules(self, start_index: int = 0, count: int = 20):
+        pagination(start_index, count)
+        payload = await self.request(
+            "/Dvr/GetRecordScheduleList", {"StartIndex": start_index, "Count": count}
+        )
+        return page(payload, "RecRuleList", "RecRules", rule, start_index, count)
+
+    async def tuners(self):
+        payload = await self.request("/Dvr/GetEncoderList", {})
+        encoders = array(obj(obj(payload).get("EncoderList")).get("Encoders"), 100)
+        items = []
+        for value in encoders:
+            e = obj(value)
+            recording = obj(e.get("Recording") or {})
+            items.append(
+                {
+                    "id": integer(e.get("Id")),
+                    "state": raw_status(e.get("State")),
+                    "connected": boolean(e.get("Connected")),
+                    "recording": program(recording) if recording.get("Title") else None,
+                }
+            )
+        return {"items": items}
+
+    async def get_recording(self, recorded_id: int):
+        if type(recorded_id) is not int or not 1 <= recorded_id <= 2**31 - 1:
+            raise ValueError("Invalid recorded_id")
+        payload = await self.request("/Dvr/GetRecorded", {"RecordedId": recorded_id})
+        return program(obj(payload).get("Program"))
+
+    async def list_programs(self, kind: str, start_index: int = 0, count: int = 20):
+        pagination(start_index, count)
+        methods = {
+            "recordings": "GetRecordedList",
+            "upcoming": "GetUpcomingList",
+            "conflicts": "GetConflictList",
+            "expiring": "GetExpiringList",
+        }
+        params = {"StartIndex": start_index, "Count": count}
+        if kind == "recordings":
+            params["Descending"] = "true"
+        if kind == "upcoming":
+            params["ShowAll"] = "false"
+        payload = await self.request("/Dvr/" + methods[kind], params)
+        return page(payload, "ProgramList", "Programs", program, start_index, count)
