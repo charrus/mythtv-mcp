@@ -125,8 +125,6 @@ Uses the **official `mcp` Python SDK, pinned to 1.30.0**, with its verified `mcp
 
 The implementation follows [Services API](https://wiki.mythtv.org/wiki/Services_API), [DVR Service](https://wiki.mythtv.org/wiki/DVR_Service), and the upstream [servicesv2 contracts](https://github.com/MythTV/mythtv/tree/master/mythtv/programs/mythbackend/servicesv2), particularly `v2dvr.h`, `v2programList.h`, `v2recording.h`, `v2recRuleList.h`, `v2recRule.h`, `v2encoderList.h`, and `v2encoder.h`. Expected wrappers are `ProgramList/Programs`, `Program`, `RecRuleList/RecRules`, and `EncoderList/Encoders`. Numeric strings used by older serializers are accepted for identifiers and pagination metadata.
 
-**Successfully tested against a live MythTV backend, as confirmed by the maintainer.** This does not establish compatibility across MythTV releases; the tested backend version and per-tool coverage have not been recorded here. Older or future versions may omit methods or change shapes; the capabilities tool helps inspect advertised methods, and unsupported schemas fail safely rather than being guessed. Automated test payloads are synthetic. Tests exercise real MCP initialization, tool discovery and tool calls over a stdio subprocess and local Streamable HTTP, with a synthetic loopback HTTP backend, plus HTTPX edge-case fixtures.
-
 ## Development
 
 ```sh
