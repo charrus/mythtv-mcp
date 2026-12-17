@@ -1,8 +1,9 @@
-"""Fixed-destination read-only Services API client."""
+"""Fixed-destination Services API client, read-only unless explicitly enabled."""
 
 import asyncio
 import json
 import re
+from datetime import datetime
 from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 
@@ -10,6 +11,7 @@ import httpx
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
+from .operations import Operations, aware_time, channel_summary, positive_id
 from .validation import (
     BackendError,
     array,
@@ -34,6 +36,15 @@ ALLOWED_PATHS = frozenset(
         "GetRecordScheduleList",
         "GetEncoderList",
     )
+) | frozenset(
+    {
+        "/Myth/GetBackendInfo",
+        "/Channel/GetChannelInfo",
+        "/Channel/GetChannelInfoList",
+        "/Guide/GetProgramList",
+        "/Guide/GetProgramDetails",
+        "/Dvr/GetRecordSchedule",
+    }
 )
 
 
@@ -47,8 +58,14 @@ def pagination(start, count):
         raise ValueError("Invalid pagination: start_index 0..1000000, count 1..100")
 
 
-class Backend:
-    def __init__(self, url: str, token: str | None = None, *, transport=None):
+class Backend(Operations):
+    def __init__(
+        self, url: str, token: str | None = None, *, transport=None, enable_writes=False
+    ):
+        if type(enable_writes) is not bool:
+            raise ValueError("Invalid writes configuration")
+        self.enable_writes = enable_writes
+        self.init_operations()
         try:
             parts = urlsplit(url)
             if (
@@ -75,12 +92,20 @@ class Backend:
         if token:
             self.headers["Authorization"] = token
 
-    async def request(self, path: str, params: dict):
-        if path not in ALLOWED_PATHS and path not in {
-            "/Dvr/wsdl",
-            "/Guide/wsdl",
-            "/Myth/wsdl",
-        }:
+    async def request(self, path: str, params: dict, *, method="GET"):
+        if method == "POST" and not self.enable_writes:
+            raise ValueError("Writes are disabled")
+        allowed = (
+            ALLOWED_PATHS
+            | {
+                "/Dvr/wsdl",
+                "/Guide/wsdl",
+                "/Myth/wsdl",
+            }
+            if method == "GET"
+            else {"/Channel/UpdateDBChannel", "/Dvr/AddRecordSchedule"}
+        )
+        if method not in {"GET", "POST"} or path not in allowed:
             raise ValueError("Endpoint not allowed")
         try:
             async with (
@@ -93,7 +118,10 @@ class Backend:
                 ) as session,
             ):
                 async with session.stream(
-                    "GET", self.url + path, params=params, headers=self.headers
+                    method,
+                    self.url + path,
+                    headers=self.headers,
+                    **({"params": params} if method == "GET" else {"data": params}),
                 ) as response:
                     if response.status_code != 200:
                         raise BackendError(
@@ -146,6 +174,60 @@ class Backend:
             "/Dvr/GetRecordScheduleList", {"StartIndex": start_index, "Count": count}
         )
         return page(payload, "RecRuleList", "RecRules", rule, start_index, count)
+
+    async def list_channels(self, start_index=0, count=20):
+        pagination(start_index, count)
+        payload = await self.request(
+            "/Channel/GetChannelInfoList",
+            {
+                "StartIndex": start_index,
+                "Count": count,
+                "Details": "true",
+                "OnlyVisible": "false",
+                "GroupByCallsign": "false",
+                "OnlyTunable": "false",
+                "OrderByName": "false",
+            },
+        )
+        return page(
+            payload,
+            "ChannelInfoList",
+            "ChannelInfos",
+            channel_summary,
+            start_index,
+            count,
+        )
+
+    async def get_guide_programme(self, channel_id, start_time):
+        return program(await self.programme(channel_id, start_time))
+
+    async def list_guide_programmes(
+        self, channel_id, start_time, end_time, start_index=0, count=20
+    ):
+        positive_id(channel_id)
+        pagination(start_index, count)
+        start_time, end_time = aware_time(start_time), aware_time(end_time)
+        duration = (
+            datetime.fromisoformat(end_time) - datetime.fromisoformat(start_time)
+        ).total_seconds()
+        if not 0 < duration <= 14 * 86400:
+            raise ValueError("Guide window must be positive and at most 14 days")
+        payload = await self.request(
+            "/Guide/GetProgramList",
+            {
+                "ChanId": channel_id,
+                "StartTime": start_time,
+                "EndTime": end_time,
+                "StartIndex": start_index,
+                "Count": count,
+                "Details": "true",
+                "WithInvisible": "true",
+                "OnlyNew": "false",
+                "Descending": "false",
+                "Sort": "starttime",
+            },
+        )
+        return page(payload, "ProgramList", "Programs", program, start_index, count)
 
     async def tuners(self):
         payload = await self.request("/Dvr/GetEncoderList", {})

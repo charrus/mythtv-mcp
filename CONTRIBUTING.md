@@ -16,7 +16,7 @@ For a bug report, include:
 
 Remove API tokens, credentials, private hostnames, and personal recording or scheduling metadata before sharing logs or examples. Do not attach raw backend responses containing private data.
 
-For a feature request, explain the use case and proposed behaviour. Discuss substantial changes in an issue before starting work, especially changes to the tool surface, dependencies, or deployment model. This project is a small, read-only adapter for the MythTV Services API, not a general-purpose API proxy or database client.
+For a feature request, explain the use case and proposed behaviour. Discuss substantial changes in an issue before starting work, especially changes to the tool surface, dependencies, or deployment model. This project is a small, read-only-by-default adapter for the MythTV Services API, not a general-purpose API proxy or database client.
 
 ## Development setup
 
@@ -50,7 +50,7 @@ See the [README](README.md) for manual server setup. Automated tests use synthet
 Follow the existing Python style and use Ruff for linting and formatting. Keep changes focused; avoid unrelated refactoring or formatting.
 
 - Add regression tests for bug fixes and tests for new behaviour, including invalid inputs and failure cases.
-- Preserve the read-only endpoint allowlist, fixed backend origin, bounded requests and responses, and sanitised errors. Do not introduce arbitrary endpoint forwarding, database access, or write operations.
+- Preserve the method/endpoint allowlists, opt-in write gate, preview/confirmation binding, fixed backend origin, bounded requests and responses, and sanitised errors. Do not introduce arbitrary endpoint forwarding or database access. Any new write requires contract review, safe defaults, stale-state checks, post-write verification and synthetic protocol tests.
 - Keep stdio as the default transport and reserve stdout for MCP messages. Streamable HTTP must remain loopback-only; it does not authenticate incoming clients.
 - Verify MythTV method names, parameters, and response wrappers against the relevant Services API contracts. Keep recording IDs distinct from recording-rule IDs and programme times distinct from recording times.
 - Update `README.md` when configuration, compatibility, or public behaviour changes. Update `SKILL.md` when tool usage or agent-facing guidance changes.
