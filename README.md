@@ -135,4 +135,8 @@ uv run --locked pytest
 uv build --no-sources
 ```
 
-CI runs these checks on Python 3.11 and 3.12. The lockfile is checked in; use `uv add` to change dependencies and keep it synchronized. `.python-version` selects Python 3.11 for local development. Never use a household backend or database in automated tests. No project license has been assigned yet.
+CI runs these checks on Python 3.11 and 3.12. The lockfile is checked in; use `uv add` to change dependencies and keep it synchronized. `.python-version` selects Python 3.11 for local development. Never use a household backend or database in automated tests.
+
+## License
+
+[MIT](LICENSE). Copyright © 2026 Charlie Rusbridger.
