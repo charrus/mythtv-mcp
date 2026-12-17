@@ -11,6 +11,7 @@ READS = {
     "list_channels",
     "get_channel",
     "list_guide_programmes",
+    "search_guide_programmes",
     "get_guide_programme",
     "get_recording_rule",
 }

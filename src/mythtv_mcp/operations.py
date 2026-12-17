@@ -10,7 +10,7 @@ import time
 from copy import deepcopy
 from datetime import UTC, datetime
 
-from .validation import BackendError, boolean, integer, obj, text, utc
+from .validation import BackendError, boolean, guide_candidate, integer, obj, text, utc
 
 TOKEN_TTL = 300
 MAX_PREVIEWS = 128
@@ -270,13 +270,16 @@ class Operations:
         start_time,
         *,
         mode="single",
+        hd_only=None,
         duplicate_method="template",
         new_episodes_only=None,
         start_padding=None,
         end_padding=None,
     ):
-        if mode not in {"single", "all", "channel", "series", "series_channel"}:
+        if mode not in {"single", "one", "all", "channel", "series", "series_channel"}:
             raise ValueError("Invalid recording mode")
+        if hd_only is not None and type(hd_only) is not bool:
+            raise ValueError("hd_only must be boolean or null")
         duplicate_methods = {
             "template": None,
             "none": "None",
@@ -327,6 +330,20 @@ class Operations:
             raise BackendError(
                 "Unsupported recurring template filter; use a template without scope/time/custom filters"
             )
+        if hd_only is False and result["Filter"] & 32:
+            raise ValueError(
+                "Template HD filter conflicts with requested unrestricted resolution"
+            )
+        if hd_only is True:
+            result["Filter"] |= 1 << 5
+        if (
+            mode == "single"
+            and result["Filter"] & 32
+            and guide_candidate(programme)["hd"] is not True
+        ):
+            raise ValueError(
+                "Single HD showing requires guide-marked HD; use one/all to seek eligible showings"
+            )
         if mode.startswith("series") and not text(programme.get("SeriesId")):
             raise BackendError("A nonempty EPG series ID is required")
         if duplicate_method != "template":
@@ -351,7 +368,9 @@ class Operations:
                 "Station": text(obj(programme.get("Channel")).get("CallSign")),
                 "StartTime": start,
                 "EndTime": utc(programme["EndTime"]),
-                "Type": "Single Record" if mode == "single" else "Record All",
+                "Type": {"single": "Single Record", "one": "Record One"}.get(
+                    mode, "Record All"
+                ),
                 "SearchType": "None",
                 "Inactive": False,
                 "ParentId": 0,
@@ -374,6 +393,7 @@ class Operations:
         start_time,
         *,
         mode="single",
+        hd_only=None,
         duplicate_method="template",
         new_episodes_only=None,
         start_padding=None,
@@ -385,6 +405,7 @@ class Operations:
         await self.supported_writes()
         options = {
             "mode": mode,
+            "hd_only": hd_only,
             "duplicate_method": duplicate_method,
             "new_episodes_only": new_episodes_only,
             "start_padding": start_padding,
@@ -399,6 +420,12 @@ class Operations:
                 "rule": deepcopy(payload),
                 "matching": {
                     "mode": mode,
+                    "hd_only": bool(payload["Filter"] & 32),
+                    "showings": "one suitable showing"
+                    if mode == "one"
+                    else "exact showing"
+                    if mode == "single"
+                    else "all eligible showings",
                     "identity": "series ID"
                     if mode.startswith("series")
                     else "exact showing"

@@ -18,7 +18,7 @@ RecordedId = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 Timestamp = Annotated[str, Field(strict=True, min_length=20, max_length=40)]
 EditText = Annotated[str, Field(strict=True, max_length=1024)]
 Padding = Annotated[int, Field(strict=True, ge=0, le=120)]
-RecordingMode = Literal["single", "all", "channel", "series", "series_channel"]
+RecordingMode = Literal["single", "one", "all", "channel", "series", "series_channel"]
 DuplicateMethod = Literal[
     "template",
     "none",
@@ -155,6 +155,27 @@ def create_server(backend: Backend, host: str = "127.0.0.1", port: int = 8000):
         )
 
     @server.tool(annotations=READ_ONLY)
+    async def search_guide_programmes(
+        title: Annotated[str, Field(strict=True, min_length=1, max_length=256)],
+        match: Literal["exact", "partial"] = "exact",
+        hd_only: StrictBool = False,
+        horizon_days: Annotated[int, Field(strict=True, ge=1, le=14)] = 14,
+        window_start: Timestamp | None = None,
+        start_index: Start = 0,
+        count: Count = 20,
+    ) -> dict[str, object]:
+        """Find a series/film NAME across channels, from the real current UTC clock; no user dates needed. Literal case-insensitive exact title by default; partial is explicit. One bounded backend page with local title/future/HD filtering: an empty items list can still have next_start_index. Reuse returned window_start and same options for pagination. backend_total_available is before local filtering, not total matches. HD means guide VideoProps HDTV flag, never channel-name inference; unknown is excluded by hd_only. Do not choose an arbitrary ambiguous title: inspect candidate IDs/metadata, then pass chosen channel_id/start_time to prepare_recording. No match does not prove no future airing beyond the loaded guide."""
+        return await backend.search_guide_programmes(
+            title,
+            match=match,
+            hd_only=hd_only,
+            horizon_days=horizon_days,
+            window_start=window_start,
+            start_index=start_index,
+            count=count,
+        )
+
+    @server.tool(annotations=READ_ONLY)
     async def get_guide_programme(
         channel_id: RecordedId, start_time: Timestamp
     ) -> dict[str, object]:
@@ -191,16 +212,18 @@ def create_server(backend: Backend, host: str = "127.0.0.1", port: int = 8000):
             channel_id: RecordedId,
             start_time: Timestamp,
             mode: RecordingMode = "single",
+            hd_only: StrictBool | None = None,
             duplicate_method: DuplicateMethod = "template",
             new_episodes_only: StrictBool | None = None,
             start_padding: Padding | None = None,
             end_padding: Padding | None = None,
         ) -> dict[str, object]:
-            """Preview a future EPG-based rule. single: exact showing; all/channel: title OR nonempty series ID; series/series_channel: requires matching series ID. channel modes restrict callsign, not unique channel ID. Template filters/policy still apply. Null policy/padding retains defaults; padding is minutes. Review matching, repeats, jobs and expiry before confirmation. No manual/SQL/override rules."""
+            """Preview a future EPG-based rule using a chosen search_guide_programmes candidate, not dates requested from the user. one: Record One suitable showing (usual film choice), not all repeats or a fixed time; single: exact showing; all/channel: title OR nonempty series ID; series/series_channel: requires matching series ID. channel modes restrict callsign, not unique channel ID. hd_only=true adds stock backend HD filter (not channel-name matching); null preserves template, false refuses a conflicting template HD restriction. Template filters/policy still apply. Null policy/padding retains defaults; padding is minutes. Review matching, repeats, jobs and expiry before confirmation. No manual/SQL/override rules."""
             return await backend.prepare_recording(
                 channel_id,
                 start_time,
                 mode=mode,
+                hd_only=hd_only,
                 duplicate_method=duplicate_method,
                 new_episodes_only=new_episodes_only,
                 start_padding=start_padding,

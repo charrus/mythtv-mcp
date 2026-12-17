@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 
@@ -16,6 +16,7 @@ from .validation import (
     BackendError,
     array,
     boolean,
+    guide_candidate,
     integer,
     obj,
     page,
@@ -233,6 +234,90 @@ class Backend(Operations):
             },
         )
         return page(payload, "ProgramList", "Programs", program, start_index, count)
+
+    async def search_guide_programmes(
+        self,
+        title,
+        *,
+        match="exact",
+        hd_only=False,
+        horizon_days=14,
+        window_start=None,
+        start_index=0,
+        count=20,
+    ):
+        """One server-filtered page; local matches never change backend offsets."""
+        pagination(start_index, count)
+        if (
+            type(title) is not str
+            or not title.strip()
+            or len(title) > 256
+            or any(ord(c) < 32 or ord(c) == 127 for c in title)
+        ):
+            raise ValueError("Title must be 1..256 characters without controls")
+        if match not in {"exact", "partial"} or type(hd_only) is not bool:
+            raise ValueError("Invalid title matching or HD option")
+        if type(horizon_days) is not int or not 1 <= horizon_days <= 14:
+            raise ValueError("horizon_days must be 1..14")
+        now = datetime.now(UTC).replace(microsecond=0)
+        anchor = (
+            datetime.fromisoformat(aware_time(window_start))
+            if window_start is not None
+            else now
+        )
+        if not now - timedelta(days=14) <= anchor <= now:
+            raise ValueError(
+                "window_start must be a recent search anchor, not a future date"
+            )
+        end = anchor + timedelta(days=horizon_days)
+        # Stock SQL LIKE wraps TitleFilter in %. Escape literal SQL wildcards.
+        escaped = title.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        start_text = anchor.isoformat().replace("+00:00", "Z")
+        end_text = end.isoformat().replace("+00:00", "Z")
+        payload = await self.request(
+            "/Guide/GetProgramList",
+            {
+                "ChanId": 0,
+                "TitleFilter": escaped,
+                "StartTime": start_text,
+                "EndTime": end_text,
+                "StartIndex": start_index,
+                "Count": count,
+                "Details": "true",
+                "WithInvisible": "true",
+                "OnlyNew": "false",
+                "Descending": "false",
+                "Sort": "starttime",
+                "GroupBy": "None",
+            },
+        )
+        result = page(
+            payload, "ProgramList", "Programs", guide_candidate, start_index, count
+        )
+        result["backend_total_available"] = result.pop("total_available")
+        result["scanned_count"] = result["count"]
+        query = title.casefold()
+        result["items"] = [
+            p
+            for p in result["items"]
+            if (
+                p["title"].casefold() == query
+                if match == "exact"
+                else query in p["title"].casefold()
+            )
+            and now < datetime.fromisoformat(p["start_time"]) <= end
+            and (not hd_only or p["hd"] is True)
+        ]
+        result["count"] = len(result["items"])
+        result.update(
+            {
+                "window_start": start_text,
+                "window_end": end_text,
+                "match": match,
+                "hd_only": hd_only,
+            }
+        )
+        return result
 
     async def tuners(self):
         payload = await self.request("/Dvr/GetEncoderList", {})

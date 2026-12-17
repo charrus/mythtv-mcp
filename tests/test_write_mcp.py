@@ -27,7 +27,18 @@ def write_backend():
                 "http://synthetic.invalid" + self.path,
                 content=self.rfile.read(length),
             )
-            response = fixture.handle(request)
+            if request.url.path == "/Guide/GetProgramList":
+                response = httpx.Response(
+                    200,
+                    json={
+                        "ProgramList": {
+                            "Programs": [fixture.programme],
+                            "TotalAvailable": 1,
+                        }
+                    },
+                )
+            else:
+                response = fixture.handle(request)
             body = response.content
             self.send_response(response.status_code)
             self.send_header("Content-Type", "application/json")
@@ -54,7 +65,7 @@ async def roundtrip(session):
     await session.initialize()
     tools = {t.name: t for t in (await session.list_tools()).tools}
     assert WRITES <= tools.keys()
-    assert len(tools) == 19
+    assert len(tools) == 20
     for name, args in [
         ("prepare_channel_edit", {"channel_id": 1001, "xmltvid": "new.example"}),
         (
@@ -130,6 +141,62 @@ async def test_stdio_write_roundtrip(write_backend):
     assert len(fixture.posts) == 4
     assert fixture.channel["XMLTVID"] == "new.example"
     assert fixture.created["Id"] == "77"
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [("one", "Record One"), ("all", "Record All"), ("series", "Record All")],
+)
+async def test_stdio_title_hd_roundtrip(write_backend, mode, expected):
+    from datetime import UTC, datetime, timedelta
+
+    url, fixture = write_backend
+    now = datetime.now(UTC).replace(microsecond=0)
+    fixture.programme.update(
+        {
+            "StartTime": (now + timedelta(hours=1)).isoformat(),
+            "EndTime": (now + timedelta(hours=2)).isoformat(),
+            "VideoProps": "2",
+        }
+    )
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "mythtv_mcp.server"],
+        env={**os.environ, "MYTHTV_BACKEND_URL": url, "MYTHTV_ENABLE_WRITES": "true"},
+    )
+    async with (
+        asyncio.timeout(30),
+        stdio_client(parameters) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        found = await session.call_tool(
+            "search_guide_programmes", {"title": "Synthetic Future", "hd_only": True}
+        )
+        assert not found.isError, found
+        candidates = found.structuredContent["items"]
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate["hd"] is True
+        preview = await session.call_tool(
+            "prepare_recording",
+            {
+                "channel_id": candidate["channel_id"],
+                "start_time": candidate["start_time"],
+                "mode": mode,
+                "hd_only": True,
+            },
+        )
+        assert not preview.isError, preview
+        assert preview.structuredContent["rule"]["Type"] == expected
+        applied = await session.call_tool(
+            "apply_recording",
+            {"confirmation_token": preview.structuredContent["confirmation_token"]},
+        )
+        assert not applied.isError, applied
+        assert applied.structuredContent["verified"]
+        assert applied.structuredContent["rule"]["Filter"] & 32
+    assert len(fixture.posts) == 1
 
 
 async def test_http_write_roundtrip(write_backend):

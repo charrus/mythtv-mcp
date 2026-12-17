@@ -27,6 +27,34 @@ async def test_duplicate_method_mapping_and_repeat_default(method, raw):
     assert (await api.apply_recording(p["confirmation_token"]))["verified"]
 
 
+@pytest.mark.parametrize(
+    "mode,expected",
+    [("one", "Record One"), ("all", "Record All"), ("series_channel", "Record All")],
+)
+async def test_hd_rule_roundtrip(mode, expected):
+    fixture = Synthetic()
+    api = fixture.client()
+    preview = await api.prepare_recording(
+        1001, PROGRAMME["StartTime"], mode=mode, hd_only=True
+    )
+    assert preview["rule"]["Type"] == expected
+    assert preview["rule"]["Filter"] & 32
+    assert preview["matching"]["hd_only"] is True
+    assert preview["matching"]["showings"] == (
+        "one suitable showing" if mode == "one" else "all eligible showings"
+    )
+    assert (await api.apply_recording(preview["confirmation_token"]))["verified"]
+
+
+async def test_hd_false_refuses_template_contradiction():
+    fixture = Synthetic()
+    fixture.template["Filter"] = "32"
+    with pytest.raises(ValueError, match="HD"):
+        await fixture.client().prepare_recording(
+            1001, PROGRAMME["StartTime"], mode="all", hd_only=False
+        )
+
+
 async def test_reject_noncanonical_backend_duplicate_enum():
     fixture = Synthetic()
     fixture.template["DupIn"] = "New Episodes Only"
@@ -140,3 +168,76 @@ async def test_recurring_modes_roundtrip(mode, record_type, filters):
     assert result["verified"]
     assert result["rule"]["Type"] == record_type
     assert result["rule"]["Filter"] == filters
+
+
+@pytest.mark.parametrize("props", [None, 0, 1])
+async def test_single_hd_refuses_unmarked_seed(props):
+    fixture = Synthetic()
+    fixture.programme["VideoProps"] = props
+    with pytest.raises(ValueError, match="HD"):
+        await fixture.client().prepare_recording(
+            1001, PROGRAMME["StartTime"], hd_only=True
+        )
+    assert not fixture.posts
+
+
+async def test_hd_template_preserved_and_stale_hd_policy_rejected():
+    fixture = Synthetic()
+    fixture.template["Filter"] = "34"
+    api = fixture.client()
+    preview = await api.prepare_recording(1001, PROGRAMME["StartTime"], mode="one")
+    assert preview["rule"]["Filter"] == 34
+    fixture.template["Filter"] = "2"
+    with pytest.raises(BackendError, match="stale"):
+        await api.apply_recording(preview["confirmation_token"])
+    assert not fixture.posts
+
+
+@pytest.mark.parametrize("field,value", [("Type", "Record All"), ("Filter", "0")])
+async def test_one_hd_readback_mismatch_never_reports_success_or_retries(field, value):
+    class BadReadback(Synthetic):
+        def handle(self, request):
+            response = super().handle(request)
+            if request.url.path == "/Dvr/AddRecordSchedule":
+                self.created[field] = value
+            return response
+
+    fixture = BadReadback()
+    api = fixture.client()
+    preview = await api.prepare_recording(
+        1001, PROGRAMME["StartTime"], mode="one", hd_only=True
+    )
+    with pytest.raises(BackendError, match="verification failed"):
+        await api.apply_recording(preview["confirmation_token"])
+    assert len(fixture.posts) == 1
+    with pytest.raises(ValueError, match="token"):
+        await api.apply_recording(preview["confirmation_token"])
+
+
+@pytest.mark.parametrize(
+    "options", [{"hd_only": 1}, {"hd_only": "true"}, {"hd_only": []}]
+)
+async def test_hd_option_strict(options):
+    fixture = Synthetic()
+    with pytest.raises(ValueError):
+        await fixture.client().prepare_recording(
+            1001, PROGRAMME["StartTime"], mode="one", **options
+        )
+    assert not fixture.posts
+
+
+async def test_one_preserves_compatible_policy_and_refuses_scope_filter():
+    fixture = Synthetic()
+    fixture.template["Filter"] = "18"
+    preview = await fixture.client().prepare_recording(
+        1001, PROGRAMME["StartTime"], mode="one", hd_only=True
+    )
+    assert preview["rule"]["Filter"] == 50
+    assert preview["rule"]["AutoCommflag"] is True
+    assert preview["rule"]["DupIn"] == "All Recordings"
+    assert preview["matching"]["identity"] == "title OR nonempty series ID"
+    fixture.template["Filter"] = "1024"
+    with pytest.raises(BackendError, match="template filter"):
+        await fixture.client().prepare_recording(
+            1001, PROGRAMME["StartTime"], mode="one", hd_only=True
+        )
