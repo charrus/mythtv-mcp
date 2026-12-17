@@ -3,6 +3,7 @@ name: mythtv
 description: Use when querying MythTV through its read-only MCP.
 version: 0.1.0
 author: charrus, Hermes Agent
+license: MIT
 ---
 # MythTV MCP skill
 
