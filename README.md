@@ -9,28 +9,15 @@ A small, **read-only** Model Context Protocol server for the MythTV backend Serv
 
 ## 🤖 What is MCP (Model Context Protocol)?
 
-**Model Context Protocol (MCP)** is an open standard that lets AI applications discover and call external tools. Think of it as a shared language between an assistant and a database, API or other service. Applications still need to implement appropriate authentication, permissions and user consent; using MCP does not provide these automatically.
+**Model Context Protocol (MCP)** is an open standard for connecting AI applications to external tools and data sources. In this project, it lets a compatible MCP client query your MythTV backend through a set of read-only tools.
 
-### Key Benefits:
-- **Real-time Data Access**: AI assistants can query live databases and APIs
-- **Secure Integration**: Controlled access with authentication and permissions  
-- **Tool Extensibility**: Add custom capabilities to AI assistants
-- **Standardized Protocol**: Works across different AI platforms and tools
+For an introduction and technical details, see the official, vendor-neutral resources:
 
-### New to MCP?
+- [What is MCP?](https://modelcontextprotocol.io/docs/getting-started/intro) — an introduction to the protocol and its uses.
+- [Architecture overview](https://modelcontextprotocol.io/docs/learn/architecture) — how hosts, clients, servers, and tools fit together.
+- [MCP specification](https://modelcontextprotocol.io/specification/latest) — the protocol's technical requirements.
 
-If you're new to Model Context Protocol, we recommend starting with Microsoft's comprehensive beginner resources:
-
-**📖 [MCP for Beginners Guide](https://github.com/microsoft/mcp-for-beginners)**
-
-This resource provides:
-- Introduction to MCP concepts and architecture
-- Step-by-step tutorials for building your first MCP server
-- Best practices for MCP development
-- Integration examples with popular AI platforms
-- Community resources and support
-
-Once you understand the basics, return here to explore adding LLMs to your MythTV!
+MCP does not automatically provide authentication, permissions, or user consent. See this project's [safety boundaries](#safety-boundaries) before connecting a client, and [installation instructions](#-install-and-run) to get started.
 
 ## 🔧 What can I use this for?
 
