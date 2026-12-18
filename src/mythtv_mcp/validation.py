@@ -86,6 +86,34 @@ def program(item):
     }
 
 
+def guide_candidate(item):
+    """Guide flags describe metadata, not measured broadcast resolution."""
+    result = program(item)
+    props = integer(item["VideoProps"]) if item.get("VideoProps") is not None else None
+    if props is not None and props > 65535:
+        invalid()
+    result.update(
+        {
+            "program_id": text(item.get("ProgramId", "")),
+            "series_id": text(item.get("SeriesId", "")),
+            "category": text(item.get("Category", "")),
+            "category_type": text(item.get("CatType", "")),
+            "season": integer(item.get("Season", 0)),
+            "episode": integer(item.get("Episode", 0)),
+            "callsign": text(obj(item.get("Channel", {})).get("CallSign", "")),
+            "video_props": props,
+            "hd": bool(props & 2) if props else None,
+        }
+    )
+    if not result["channel_id"] or not result["start_time"] or not result["end_time"]:
+        invalid()
+    if datetime.fromisoformat(result["end_time"]) <= datetime.fromisoformat(
+        result["start_time"]
+    ):
+        invalid()
+    return result
+
+
 def rule(item):
     item = obj(item)
     return {

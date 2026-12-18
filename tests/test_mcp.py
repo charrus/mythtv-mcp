@@ -12,6 +12,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_capabilities import WSDL
 from test_client import PROGRAM
+from test_new_tools import READS
 
 TOOLS = {
     "list_recordings",
@@ -98,7 +99,9 @@ async def test_streamable_http_initialize_call(backend_server):
                 ClientSession(read, write) as session,
             ):
                 await session.initialize()
-                assert len((await session.list_tools()).tools) == 8
+                assert {
+                    t.name for t in (await session.list_tools()).tools
+                } == TOOLS | READS
                 result = await session.call_tool("list_recordings", {})
                 assert not result.isError
                 assert result.structuredContent["items"][0]["recorded_id"] == 42
@@ -118,6 +121,7 @@ async def test_stdio_initialize_discover_call(backend_server):
             **os.environ,
             "MYTHTV_BACKEND_URL": url,
             "MYTHTV_API_TOKEN": "synthetic-token",
+            "MYTHTV_ENABLE_WRITES": "false",
         },
     )
     async with (
@@ -128,7 +132,7 @@ async def test_stdio_initialize_discover_call(backend_server):
         initialized = await session.initialize()
         assert initialized.serverInfo.name == "mythtv-mcp"
         tools = (await session.list_tools()).tools
-        assert {tool.name for tool in tools} == TOOLS
+        assert {tool.name for tool in tools} == TOOLS | READS
         assert all(tool.annotations.readOnlyHint for tool in tools)
         for name in sorted(TOOLS):
             result = await session.call_tool(
